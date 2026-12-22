@@ -46,10 +46,11 @@ jobs:
 
       - name: Create release
         if: startsWith(github.ref, 'refs/tags/v')
-        run: >
-          gh release create "${{ github.ref_name }}"
-          "usagewatch-${{ github.ref_name }}-win-x64.zip"
-          --title "${{ github.ref_name }}"
-          --generate-notes
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $notes = "docs/releases/$tag.md"
+          $options = if (Test-Path -LiteralPath $notes) { '--notes-file', $notes } else { '--generate-notes' }
+          gh release create $tag "usagewatch-$tag-win-x64.zip" --verify-tag --title $tag @options
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

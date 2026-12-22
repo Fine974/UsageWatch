@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>usagewatch</AssemblyName>
     <RootNamespace>AppUsage</RootNamespace>
-    <Version>0.2.0</Version>
+    <Version>0.3.0</Version>
     <Product>UsageWatch</Product>
     <Description>Windows 前台应用使用时长记录器，带实时看板与三层归类</Description>
     <Authors>Fine974</Authors>

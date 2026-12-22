@@ -4,7 +4,7 @@ Windows 前台应用使用时长记录器。只做一件事：**在你没锁屏�
 
 无需账号，不上传使用记录。记录与配置默认保存在本机的 `%APPDATA%\AppUsage\`。
 
-**当前版本 0.2.0** · [安装、升级与常见问题](docs/guide-v0.2.0.md) · [改造方案与验收标准](docs/v0.2.md)
+**当前版本 0.3.0** · [下载与更新说明](https://github.com/Fine974/UsageWatch/releases/tag/v0.3.0) · [安装、升级与常见问题](docs/guide-v0.3.0.md) · [改造方案与验收标准](docs/v0.2.md)
 
 ```
 ┌────────────────────────────────────────────────────────────────┐
@@ -37,7 +37,7 @@ Windows 前台应用使用时长记录器。只做一件事：**在你没锁屏�
 
 Windows 10/11 需要安装 [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)。将 ZIP 全部解压到固定目录，双击 `usagewatch.exe`。升级前先从托盘退出旧版，新版会读取原有数据。
 
-**默认启动后即采集窗口标题。** 想先配置隐私，可在解压目录打开 PowerShell，运行 `.\usagewatch.exe serve`，访问看板并保存设置，按 Ctrl+C 结束后再双击程序。详见[首次启动与升级](docs/guide-v0.2.0.md)。
+**默认启动后即采集窗口标题。** 想先配置隐私，可在解压目录打开 PowerShell，运行 `.\usagewatch.exe serve`，访问看板并保存设置，按 Ctrl+C 结束后再双击程序。详见[首次启动与升级](docs/guide-v0.3.0.md)。
 
 ### 从源码运行
 
@@ -48,7 +48,7 @@ dotnet build -c Release
 dotnet run -c Release
 ```
 
-如需生成独立的发布目录，运行 `dotnet publish -c Release -o dist/v0.2.0`。该发布方式仍需桌面运行时。
+如需生成独立的发布目录，运行 `dotnet publish -c Release -o dist/v0.3.0`。该发布方式仍需桌面运行时。
 
 启动后双击托盘图标，或访问 `http://127.0.0.1:5279`（端口被占用时会自动换一个，实际端口写在 `%APPDATA%\AppUsage\port.txt`）。
 
