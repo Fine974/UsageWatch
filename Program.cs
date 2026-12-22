@@ -24,7 +24,8 @@ internal static class Program
             _single = new Mutex(true, "usagewatch_singleton", out var created);
             if (!created)
             {
-                if (cmd is "" or "tray" or "--silent")
+                if (cmd == "--silent") return 0;
+                if (cmd is "" or "tray")
                 {
                     OpenExisting();
                 }
@@ -37,6 +38,7 @@ internal static class Program
             }
         }
 
+        Settings.Local.Load();
         if (cmd is "" or "tray" or "--silent")
             return RunTray(args);
 
@@ -128,12 +130,12 @@ internal static class Program
 
     private static int RunTray(string[] args)
     {
-        var opts = new Opts(args.Where(a => a.StartsWith("--")).ToArray());
+        var opts = new Opts(args);
         var silent = args.Any(a => a.Equals("--silent", StringComparison.OrdinalIgnoreCase));
 
         var cts = new CancellationTokenSource();
-        var rec = new Recorder(opts.Int("interval", 5), opts.Int("idle", 600), !opts.Has("no-title"));
-        rec.Start(cts.Token);
+        var rec = new Recorder(Settings.Local, opts.Number("interval"), opts.Number("idle"), opts.Has("no-title"));
+        var recording = rec.Start(cts.Token);
 
         _ = Task.Run(async () =>
         {
@@ -148,11 +150,10 @@ internal static class Program
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
 
-        using var tray = new TrayApp(rec, cts, WebHost.Port);
-        tray.Announce();
-
+        using var tray = new TrayApp(rec, cts);
         if (!silent)
         {
+            tray.Announce();
             _ = Task.Delay(700).ContinueWith(_ =>
             {
                 try { Process.Start(new ProcessStartInfo(WebHost.Url) { UseShellExecute = true }); } catch { }
@@ -160,6 +161,8 @@ internal static class Program
         }
 
         Application.Run();
+        cts.Cancel();
+        recording.GetAwaiter().GetResult();
         return 0;
     }
 
@@ -186,12 +189,13 @@ internal static class Program
             cts.Cancel();
         };
 
-        var interval = Math.Max(1, opts.Int("interval", 5));
-        var idle = Math.Max(30, opts.Int("idle", 600));
-        var rec = new Recorder(interval, idle, !opts.Has("no-title"));
-        rec.Start(cts.Token);
+        var interval = opts.Number("interval");
+        var idle = opts.Number("idle");
+        var rec = new Recorder(Settings.Local, interval, idle, opts.Has("no-title"));
+        var recording = rec.Start(cts.Token);
 
-        Console.WriteLine($"采集已启动 | 间隔 {interval}s | 空闲阈值 {idle}s");
+        Console.WriteLine(Settings.Local.Error ?? (rec.Paused ? "采集已暂停" :
+            $"采集已启动 | 间隔 {rec.Interval}s | 空闲阈值 {rec.IdleLimit}s"));
 
         if (!opts.Has("no-web"))
         {
@@ -207,7 +211,7 @@ internal static class Program
 
         Console.WriteLine("按 Ctrl+C 停止");
         cts.Token.WaitHandle.WaitOne();
-        Thread.Sleep(300);
+        recording.GetAwaiter().GetResult();
         return 0;
     }
 
@@ -292,7 +296,8 @@ internal static class Program
     {
         for (var i = 1; i <= 3; i++)
         {
-            var s = Collector.Take();
+            if (Settings.Local.Error != null) { Console.WriteLine(Settings.Local.Error); return 1; }
+            var s = Settings.Local.Value.Filter(Collector.Take());
             Console.WriteLine($"[{i}] 进程={s.Proc,-22} 空闲={s.IdleSeconds,6}s  有窗口={s.HasWindow,-5} 锁屏={s.IsLockScreen,-5} 类名={s.ClassName}");
             Console.WriteLine($"    标题={Trunc(s.Title, 70)}");
             if (i < 3) Thread.Sleep(2000);
@@ -389,6 +394,7 @@ internal static class Program
 
         public string? Get(string k) => _d.TryGetValue(k, out var v) ? v : null;
         public bool Has(string k) => _d.ContainsKey(k);
+        public int? Number(string k) => int.TryParse(Get(k), out var n) ? n : null;
         public int Int(string k, int def) => _d.TryGetValue(k, out var v) && int.TryParse(v, out var n) ? n : def;
     }
 }

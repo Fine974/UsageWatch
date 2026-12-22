@@ -25,7 +25,8 @@ internal static class WebHost
 
     internal static int Port { get; private set; } = 5279;
 
-    internal static string Url => $"http://127.0.0.1:{Port}";
+    private static string _host = "127.0.0.1";
+    internal static string Url => $"http://{_host}:{Port}";
 
     internal static async Task RunAsync(int preferredPort, CancellationToken ct)
     {
@@ -42,7 +43,8 @@ internal static class WebHost
         {
             // 127.0.0.1 前缀被占用时退回 localhost 通配
             _listener = new HttpListener();
-            _listener.Prefixes.Add($"http://localhost:{Port}/");
+            _host = "localhost";
+            _listener.Prefixes.Add(Url + "/");
             _listener.Start();
         }
 
@@ -80,8 +82,18 @@ internal static class WebHost
             if (path.Length == 0) path = "/";
             var isPost = ctx.Request.HttpMethod.Equals("POST", StringComparison.OrdinalIgnoreCase);
 
+            if (isPost && ctx.Request.Headers["Origin"] != Url)
+            {
+                ctx.Response.StatusCode = 403;
+                WriteJson(ctx, new { error = "请通过本机看板提交更改。" });
+                return;
+            }
+
             switch (path)
             {
+                case "/favicon.ico":
+                    ctx.Response.StatusCode = 204;
+                    break;
                 case "/":
                     Write(ctx, "text/html; charset=utf-8", IndexHtml());
                     break;
@@ -97,11 +109,11 @@ internal static class WebHost
                     break;
 
                 case "/api/dates":
-                    WriteJson(ctx, Store.AvailableDates());
+                    WriteJson(ctx, Recorder.Instance?.AvailableDates(DateTime.Now) ?? Store.AvailableDates());
                     break;
 
                 case "/api/baseline":
-                    WriteJson(ctx, Baseline.Get(30, DateTime.Today));
+                    WriteJson(ctx, Baseline.Get(30, ParseDate(ctx.Request.QueryString["d"]) ?? DateTime.Today));
                     break;
 
                 case "/api/week":
@@ -109,14 +121,28 @@ internal static class WebHost
                     WriteJson(ctx, Weekly.Get(wd, SegmentsWithCurrent));
                     break;
 
-                case "/api/pause" when isPost:
-                    Recorder.Instance?.Pause();
-                    WriteJson(ctx, new { paused = true });
+                case "/settings":
+                    Write(ctx, "text/html; charset=utf-8", Read("AppUsage.Web.settings.html"));
                     break;
-
+                case "/api/settings" when isPost:
+                    if (ctx.Request.ContentLength64 is < 1 or > 65536)
+                        throw new ArgumentException("设置大小需在 64 KB 以内。");
+                    var prefs = JsonSerializer.Deserialize<Preferences>(ReadBody(ctx), Settings.Json)
+                        ?? throw new ArgumentException("缺少设置。");
+                    if (Recorder.Instance is { } recorder) recorder.SaveSettings(prefs, DateTime.Now);
+                    else Settings.Local.Save(prefs);
+                    WriteJson(ctx, new { ok = true });
+                    break;
+                case "/api/settings":
+                    WriteJson(ctx, new { settings = Settings.Local.Value, error = Settings.Local.Error,
+                        overrides = Recorder.Instance?.Overrides, root = Store.Root });
+                    break;
+                case "/api/pause" when isPost:
                 case "/api/resume" when isPost:
-                    Recorder.Instance?.Resume();
-                    WriteJson(ctx, new { paused = false });
+                    var rec = Recorder.Instance ?? throw new InvalidOperationException("仅看板模式未启动采集。");
+                    if (path == "/api/resume") rec.Resume();
+                    else rec.Pause(int.Parse(ctx.Request.QueryString["minutes"] ?? "0"));
+                    WriteJson(ctx, new { paused = rec.Paused, until = rec.Until });
                     break;
 
                 // ---------- 规则管理 ----------
@@ -142,9 +168,14 @@ internal static class WebHost
                     break;
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // 单次请求失败不影响服务
+            try
+            {
+                ctx.Response.StatusCode = ex is ArgumentException or JsonException or FormatException ? 400 : 500;
+                WriteJson(ctx, new { error = ex is JsonException ? "设置格式错误，请检查所有选项。" : ex.Message });
+            }
+            catch (Exception) { /* 客户端已断开 */ }
         }
         finally
         {
@@ -233,6 +264,10 @@ internal static class WebHost
             now = DateTime.Now.ToString("HH:mm:ss"),
             active = cur is not null,
             paused = rec?.Paused ?? false,
+            until = rec?.Until,
+            recording = rec != null,
+            error = Settings.Local.Error,
+            root = Store.Root,
             label,
             app = cls.App ?? "",
             group = cls.Group ?? "",
@@ -246,21 +281,7 @@ internal static class WebHost
     }
 
     private static List<Segment> SegmentsWithCurrent(DateTime day)
-    {
-        var segs = Store.Load(day);
-        var cur = Recorder.Instance?.CurrentSegment;
-        if (cur is not null && cur.Start.Date == day.Date && DateTime.Now > cur.Start)
-        {
-            segs.Add(new Segment
-            {
-                Proc = cur.Proc,
-                Title = cur.Title,
-                Start = cur.Start,
-                End = DateTime.Now,
-            });
-        }
-        return segs;
-    }
+        => Recorder.Instance?.LoadDay(day, DateTime.Now) ?? Store.Load(day);
 
     private static DateTime? ParseDate(string? s)
         => DateTime.TryParseExact(s ?? "", "yyyy-MM-dd", null,

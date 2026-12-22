@@ -207,7 +207,7 @@ internal static class Payload
         var spanEnd = clipped.Max(x => x.End);
 
         var t0 = spanStart.Date.AddHours(spanStart.Hour);
-        var t1 = spanEnd.Date.AddHours(spanEnd.Hour + 1);
+        var t1 = spanEnd == day1 ? day1 : spanEnd.Date.AddHours(spanEnd.Hour + 1);
 
         // ---------- 应用层 ----------
         var colorOfApp = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -449,22 +449,19 @@ internal static class Payload
             var fs = TimeSpan.FromSeconds(p.focus.s);
             var fe = TimeSpan.FromSeconds(p.focus.s + p.focus.d);
             var where = p.focus.sub.Length > 0 && p.focus.sub != p.focus.l ? $" · {p.focus.sub}" : "";
-            Add(6, $"最长专注 {Dur(p.focus.d)}，出现在 {fs.Hours:D2}:{fs.Minutes:D2}–{fe.Hours:D2}:{fe.Minutes:D2}"
+            Add(6, $"最长连续工作 {Dur(p.focus.d)}，出现在 {fs.Hours:D2}:{fs.Minutes:D2}–{fe.Hours:D2}:{fe.Minutes:D2}"
                  + $"（{p.focus.l}{where}）。按站点口径算是 {Dur(p.focus.sd)}（{p.focus.sl}）。");
         }
 
         if (p.deepCount > 0)
-            Add(7, $"有 {p.deepCount} 段超过 25 分钟的深度工作块，合计 {Dur(p.deepSec)}，占全天 {p.deepSec / totalSec * 100:F0}%。");
+            Add(7, $"有 {p.deepCount} 段达到 25 分钟的连续工作段，合计 {Dur(p.deepSec)}，占全天 {p.deepSec / totalSec * 100:F0}%。");
         else if (totalSec >= 5400)
-            Add(7, "全天没有超过 25 分钟的深度工作块，时间都被切成了短段。");
+            Add(7, "全天没有达到 25 分钟的连续工作段。");
 
         // 碎片化：中位停留比平均停留更能反映真实手感，少数长段会把平均值拉高
         if (p.medianStay > 0)
         {
-            var verdict = p.shortPct >= 70 ? "大部分操作是被打断的"
-                : p.shortPct >= 45 ? "接近一半的操作不超过 1 分钟"
-                : "段落长度还算健康";
-            Add(5, $"工作中位停留 {p.medianStay:F0} 秒，短于 1 分钟的段落占 {p.shortPct:F0}%（{verdict}），"
+            Add(5, $"工作中位停留 {p.medianStay:F0} 秒，短于 1 分钟的段落占 {p.shortPct:F0}%，"
                  + $"平均每小时切换 {p.switchPerHour:F0} 次。");
         }
 
@@ -486,10 +483,10 @@ internal static class Payload
         if (gaps.Count > 0)
         {
             var longest = gaps.OrderByDescending(g => (g.B - g.A).TotalSeconds).First();
-            Add(4, $"离开电脑 {gaps.Count} 次（每次 ≥5 分钟），最长一次 {(longest.B - longest.A):h\\h\\ mm\\m}（{longest.A:HH:mm}–{longest.B:HH:mm}）。");        }
+            Add(4, $"无记录时段共 {gaps.Count} 段（每次 ≥5 分钟），最长一次 {(longest.B - longest.A):h\\h\\ mm\\m}（{longest.A:HH:mm}–{longest.B:HH:mm}）。");        }
         else
         {
-            Add(2, "全天没有超过 5 分钟的离开，数据连续性很好。");
+            Add(2, "记录之间没有超过 5 分钟的空白。");
         }
 
         return list;

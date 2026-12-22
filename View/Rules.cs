@@ -223,6 +223,8 @@ internal static class Rules
     internal static IReadOnlyDictionary<string, AppRule> BuiltinAppRules => BuiltinApps;
 
     private static bool _loaded;
+    internal static int Revision => Volatile.Read(ref _revision);
+    private static int _revision;
     private static readonly object ReloadGate = new();
 
     /// <summary>上一次读 rules.json 失败的原因。配置页要把这个显性展示出来，否则用户会以为规则生效了。</summary>
@@ -252,6 +254,7 @@ internal static class Rules
             Apply(Build());
         }
         Classify.ClearCache();
+        Interlocked.Increment(ref _revision);
     }
 
     /// <summary>

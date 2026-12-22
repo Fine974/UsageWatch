@@ -5,7 +5,7 @@
 
   function fmt(sec) {
     if (sec < 60) return Math.round(sec) + 's';
-    const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
+    const minutes = Math.round(sec / 60), h = Math.floor(minutes / 60), m = minutes % 60;
     return h > 0 ? h + 'h ' + String(m).padStart(2, '0') + 'm' : m + 'm';
   }
 
@@ -90,13 +90,15 @@
   let lastWeek = null;
 
   function renderDashboard(D, B) {
-    if (!D || D.empty) {
-      const box = el('dash');
-      if (box) box.innerHTML = '<div class="empty">这一天还没有记录。</div>';
-      return;
-    }
     lastDay = D;
     lastBase = B || null;
+    const empty = !D || D.empty;
+    el('dash').hidden = empty;
+    if (el('day-empty')) el('day-empty').hidden = !empty;
+    if (empty) return;
+    const reference = B && B.days >= 3 ? B : null;
+    if (el('group-ref')) el('group-ref').textContent = reference && Object.keys(B.groupPct || {}).length
+      ? (B.cutoff ? '竖线为历史同期中位' : '竖线为历史全天中位') : '';
 
     el('hd-date').textContent = D.date;
     el('hd-week').textContent = D.weekday;
@@ -110,22 +112,26 @@
 
     renderDelta(D, B);
     renderTrend(D, B);
-    renderGroups(D, B);
-    renderTimeline(D, B);
+    renderGroups(D, reference);
+    renderTimeline(D, reference);
     renderDest(D);
     renderHourly(D);
     renderGantt(D);
-    renderNotes(D, B);
+    renderNotes(D, reference);
     renderUnknown(D);
   }
 
   function renderDelta(D, B) {
     const box = el('k-delta');
-    if (!B || !B.medTotal) { box.innerHTML = ''; return; }
+    if (!B) { box.textContent = '暂无历史对比'; return; }
+    if (B.days < 3) {
+      box.textContent = '正在积累历史数据 · ' + B.days + '/3 个有效记录日（已结束且活跃至少 90 分钟）';
+      return;
+    }
     const diff = D.totalSec - B.medTotal;
-    const up = diff >= 0;
-    box.innerHTML = `<span class="${up ? 'up' : 'down'}">${up ? '▲' : '▼'} ${fmt(Math.abs(diff))}</span>`
-      + ` ${up ? '高于' : '低于'}近 30 天中位 ${fmt(B.medTotal)}`;
+    const period = B.cutoff ? '截至 ' + B.cutoff + '，历史同期' : '历史全天';
+    box.textContent = period + '中位 ' + fmt(B.medTotal) + ' · ' +
+      (Math.abs(diff) < 1 ? '持平' : (diff > 0 ? '多 ' : '少 ') + fmt(Math.abs(diff)));
   }
 
   // 近 30 天柱状，当前查看日高亮。比"绝对数字"更快看出今天在什么水平
@@ -199,8 +205,8 @@
     el('timeline').innerHTML = s;
 
     const gaps = (1 - D.totalSec / ((D.lastSec - D.firstSec) || 1)) * 100;
-    const hotTxt = hot.size ? ' · 淡蓝为你的高效时段' : '';
-    el('tl-note').textContent = '空白 ' + Math.max(0, gaps).toFixed(0) + '% 为离开或锁屏' + hotTxt;
+    const hotTxt = hot.size ? ' · 淡蓝为历史编码较多时段' : '';
+    el('tl-note').textContent = '无记录 ' + Math.max(0, gaps).toFixed(0) + '%' + hotTxt;
   }
 
   function destData(D) {
@@ -324,7 +330,7 @@
     const box = el('notes');
     const foot = el('notes-foot');
     const items = [];
-    const isFullDay = D.totalSec >= 10800;
+    const isFullDay = D.totalSec >= 5400;
 
     if (B && B.groupPct) {
       for (const g of D.groups) {
@@ -335,7 +341,7 @@
         items.push({
           w: 10 + Math.abs(diff),
           cls: diff > 0 ? '' : 'warn',
-          t: `${g.n}占 ${g.pct.toFixed(0)}%，比近 30 天中位 ${base.toFixed(0)}% ${diff > 0 ? '高' : '低'} ${Math.abs(diff).toFixed(0)} 个点`,
+          t: `${g.n}占 ${g.pct.toFixed(0)}%，比历史${B.cutoff ? "同期" : "全天"}中位 ${base.toFixed(0)}% ${diff > 0 ? '高' : '低'} ${Math.abs(diff).toFixed(0)} 个点`,
         });
       }
     }
@@ -349,9 +355,9 @@
     // 用它下结论会得出「你只有 20 分钟专注」这种错误判断
     if (D.focus && D.focus.d > 0) {
       if (D.focus.d < 1500 && isFullDay) {
-        items.push({ w: 9, cls: 'warn', t: `最长专注只有 ${fmt(D.focus.d)}（${D.focus.l}），一整天没有超过 25 分钟的连续块` });
+        items.push({ w: 9, cls: 'warn', t: `最长连续工作 ${fmt(D.focus.d)}（${D.focus.l}），尚无达到 25 分钟的工作段` });
       } else if (D.focus.d >= 2400) {
-        items.push({ w: 6, cls: 'ok', t: `最长专注 ${fmt(D.focus.d)}（${D.focus.l} · ${D.focus.sub}），有一段完整推进` });
+        items.push({ w: 6, cls: 'ok', t: `最长连续工作 ${fmt(D.focus.d)}（${D.focus.l} · ${D.focus.sub}）` });
       }
     }
 
@@ -364,7 +370,7 @@
 
     if (B && B.medCoverage) {
       if (D.coverage < B.medCoverage - 12) {
-        items.push({ w: 7, cls: 'warn', t: `覆盖率 ${D.coverage.toFixed(0)}%，低于中位 ${B.medCoverage.toFixed(0)}%，离开时间偏多` });
+        items.push({ w: 7, cls: 'warn', t: `覆盖率 ${D.coverage.toFixed(0)}%，低于中位 ${B.medCoverage.toFixed(0)}%` });
       }
       if (B.medSwitches && D.switches > B.medSwitches * 1.6) {
         items.push({ w: 5, t: `切换 ${D.switches} 次，明显多于中位 ${Math.round(B.medSwitches)} 次` });
@@ -380,15 +386,15 @@
     const top = items.sort((a, b) => b.w - a.w).slice(0, 3);
     box.innerHTML = top.length
       ? top.map(x => `<li class="${x.cls}">${esc(x.t)}</li>`).join('')
-      : '<li class="none">今天各项指标都在基线附近，没有异常。</li>';
+      : '<li class="none">暂无更多观察。</li>';
 
     let extra = '';
     if (D.focus && D.focus.sd > 0 && D.focus.sub) {
       extra = ` · 完全没切换的最长段 ${fmt(D.focus.sd)}（${D.focus.sl}）`;
     }
     foot.textContent = (B
-      ? `对比基准：近 30 天中位，参与统计 ${B.days} 个工作日`
-      : '静态报告，不含基线对比') + extra;
+      ? `此前 30 个记录日中有 ${B.days} 个有效日（已结束且活跃至少 90 分钟）${B.cutoff ? " · 同期无活动按零计，可能包含未采集时段" : ""}`
+      : '有效记录不足时暂不对比') + extra;
   }
 
   // 未归类：只负责「信号 + 入口」。明细列表和归类操作都在 /rules 配置页，
@@ -423,18 +429,18 @@
     el('wk-label').textContent = '本周 ' + W.label;
     el('wk-range').textContent = W.start + ' → ' + W.end;
     el('wk-total').textContent = fmt(W.totalSec);
-    el('wk-avg').textContent = W.avgSec > 0 ? fmt(W.avgSec) : '-';
+    el('wk-avg').textContent = W.recorded ? fmt(W.avgSec) : '样本不足';
     el('wk-daycount').textContent = W.recorded;
     el('wk-deep').textContent = W.deepCount > 0 ? W.deepCount + ' 段 · ' + fmt(W.deepSec) : '0';
     el('wk-stay').textContent = W.medStay > 0 ? Math.round(W.medStay) + 's' : '-';
 
     const dl = el('wk-delta');
-    if (W.prevRecorded > 0 && W.prevAvgSec > 0) {
+    if (W.recorded > 0 && W.prevRecorded > 0 && W.prevAvgSec > 0) {
       const up = W.deltaPct >= 0;
       dl.innerHTML = `<span class="${up ? 'up' : 'down'}">${up ? '▲' : '▼'} ${Math.abs(W.deltaPct).toFixed(0)}%</span>`
-        + ` 日均，上周 ${fmt(W.prevAvgSec)}（${W.prevRecorded} 个工作日）`;
+        + ` 日均，上周 ${fmt(W.prevAvgSec)}（${W.prevRecorded} 个有效记录日）`;
     } else {
-      dl.innerHTML = '<span style="color:var(--dim)">上周数据不足以对比</span>';
+      dl.innerHTML = '<span style="color:var(--dim)">样本不足，暂不比较日均</span>';
     }
 
     // 7 根柱：高度用 px 算，百分比在 flex 列里会被标签挤掉
@@ -485,7 +491,7 @@
           <div class="wkmeta"></div>
         </div>`;
       }
-      const meta = `覆盖 ${d.coverage.toFixed(0)}% · 专注 ${fmt(d.focusSec)} · 深度 ${d.deepCount}`;
+      const meta = `覆盖 ${d.coverage.toFixed(0)}% · 连续工作 ${fmt(d.focusSec)} · 长段 ${d.deepCount}`;
       return `<div class="wkrow clickable" data-d="${d.d}">
         <div class="wkdow">${d.weekday}</div>
         <div class="wkdate">${d.d.slice(5)}</div>
@@ -512,7 +518,7 @@
     el('wk-notes').innerHTML = notes.length
       ? notes.map(t => `<li>${esc(t)}</li>`).join('')
       : '<li class="none">本周没有特别值得注意的地方。</li>';
-    el('wk-foot').textContent = '日均只统计 3 小时以上的完整工作日，半天会把平均数拉低';
+    el('wk-foot').textContent = '合计包含所有记录。日均只统计已结束且活跃至少 90 分钟的日期。';
 
     // 点柱 / 点行 → 回日视图看那天
     document.querySelectorAll('#wk-bars .wkcol, #wk-days-list .wkrow.clickable').forEach(x => {

@@ -179,6 +179,13 @@ body.static .subline{margin-top:10px}
   .lv-title{display:none}
   .wrap{padding:14px 16px 40px}
 }
+[hidden],body.static .online{display:none!important}
+.topbar{flex-wrap:wrap;gap:9px}
+a.btn{text-decoration:none}
+.notice{padding:16px 20px;margin:0 0 18px;background:var(--card);border:1px solid var(--border);border-left:3px solid var(--accent);border-radius:10px;color:var(--muted);overflow-wrap:anywhere}
+.notice b{color:var(--text)}.notice a{color:var(--accent)}.notice button{float:right}
+#problem{border-color:var(--warn)}#day-empty{font-size:15px;color:var(--muted)}
+@media(max-width:720px){.livebar{order:2;flex-basis:100%}.topbar{gap:6px}.wkstrip{max-width:100%;overflow-x:auto}}
 </style>
 </head>
 <body>
@@ -193,11 +200,17 @@ body.static .subline{margin-top:10px}
       <span class="lv-timer" id="lv-timer">00:00:00</span>
     </span>
     <span class="state" id="state-text">连接中…</span>
+    <a class="btn online" href="/settings">设置</a>
     <button class="btn" id="btn-rules" title="管理归类规则">规则</button>
     <button class="btn icon" id="btn-theme" title="切换亮色 / 暗色"></button>
+    <select class="btn online" id="duration" aria-label="暂停时长"><option value="0">手动恢复</option><option value="15">15 分钟</option><option value="30">30 分钟</option><option value="60">1 小时</option></select>
     <button class="btn" id="btn-pause">暂停采集</button>
   </div>
 
+  <aside class="notice online" hidden id="welcome"><button class="btn" id="dismiss">知道了</button>
+    <b>欢迎使用 UsageWatch</b><br>启用采集后，本机会记录前台应用和活跃时长。默认记录窗口标题，可能包含文件名或聊天对象，可在 <a href="/settings">隐私设置</a> 关闭或排除应用。<br>数据目录 <span id="root"></span>
+  </aside>
+  <aside class="notice online" role="alert" id="problem" hidden></aside>
   <div class="daterow">
     <div class="wkstrip">
       <button class="wkbtn" id="wk-prev" title="上一周（←）">‹</button>
@@ -208,6 +221,7 @@ body.static .subline{margin-top:10px}
     <span class="seg" id="viewtabs" style="margin-left:auto"><b data-v="day" class="on">日</b><b data-v="week">周</b></span>
   </div>
 
+  <div class="card empty" id="day-empty" role="status" hidden>这一天没有记录。</div>
   <div id="dash">
     <section class="hero">
       <div class="hero-main">
@@ -217,15 +231,15 @@ body.static .subline{margin-top:10px}
         <div class="subline">
           <span>覆盖 <b id="k-cover">-</b></span>
           <span>切换 <b id="k-switch">-</b></span>
-          <span data-tip="分类口径：编码内部换文件、换站点都算同一段，中途瞄一眼消息不超过 3 分钟也不打断">专注 <b id="k-focus">-</b></span>
-          <span data-tip="同日超过 25 分钟的连续工作块数量">深度 <b id="k-deep">-</b></span>
+          <span data-tip="同类工作间隔不超过 3 分钟会合并，显示最长一段的跨度">最长连续工作 <b id="k-focus">-</b></span>
+          <span data-tip="同类工作间隔不超过 3 分钟合并，至少 25 分钟计为长段">长段 <b id="k-deep">-</b></span>
           <span data-tip="工作类段落的停留时间中位数，比平均值更能反映真实手感">停留 <b id="k-stay">-</b></span>
           <span>跨度 <b id="k-span">-</b></span>
         </div>
         <div class="trend" id="trend"></div>
       </div>
       <div class="hero-struct">
-        <div class="cap"><span>分类结构</span><span style="letter-spacing:0">竖线为近 30 天中位</span></div>
+        <div class="cap"><span>分类结构</span><span id="group-ref" style="letter-spacing:0"></span></div>
         <div id="groups"></div>
       </div>
     </section>
@@ -276,8 +290,8 @@ body.static .subline{margin-top:10px}
         <div class="delta" id="wk-delta"></div>
         <div class="subline">
           <span>日均 <b id="wk-avg">-</b></span>
-          <span>工作日 <b id="wk-daycount">-</b></span>
-          <span data-tip="本周所有 25 分钟以上工作块的段数与合计时长">深度 <b id="wk-deep">-</b></span>
+          <span>有效记录日 <b id="wk-daycount">-</b></span>
+          <span data-tip="同类工作间隔不超过 3 分钟合并，至少 25 分钟计为长段">长段 <b id="wk-deep">-</b></span>
           <span data-tip="各天中位停留的中位数">停留 <b id="wk-stay">-</b></span>
         </div>
         <div class="wkbars" id="wk-bars"></div>
@@ -330,31 +344,64 @@ body.static .subline{margin-top:10px}
     if (base > 0) document.getElementById('lv-timer').textContent = clockStr(base + (Date.now() - baseAt) / 1000);
   }, 250);
 
-  function setState(ok, isPaused) {
-    const dot = document.getElementById('dot');
-    dot.classList.remove('pulsing');
-    dot.style.background = !ok ? 'var(--dim)' : isPaused ? 'var(--warn)' : 'var(--ok)';
-    if (ok && !isPaused) dot.classList.add('pulsing');
-    document.getElementById('state-text').textContent = !ok ? '未连接' : isPaused ? '已暂停' : '采集中';
+  const byId = id => document.getElementById(id);
+  let live = null, liveSerial = 0, viewSerial = 0;
+  try { byId('welcome').hidden = localStorage.getItem('uw-intro-v2') === '1'; } catch {}
+  byId('dismiss').onclick = () => {
+    byId('welcome').hidden = true;
+    try { localStorage.setItem('uw-intro-v2','1'); } catch {}
+  };
+  function updateEmpty(){
+    byId('day-empty').textContent = curDate !== todayStr() ? curDate + ' 没有记录。'
+      : !live ? '等待本地服务连接…'
+      : live.error ? '请先在设置中修复采集配置。'
+      : !live.recording ? '仅看板模式，今天没有记录。启动托盘程序即可采集。'
+      : live.paused ? '已暂停，恢复采集后会自动更新。'
+      : '正在等待首次有效采样。使用未排除的应用后，记录会自动出现。';
   }
-
+  async function request(path,options){
+    const r=await fetch(path,options);
+    const data=await r.json();
+    if(!r.ok)throw Error(data.error||'请求失败');
+    return data;
+  }
+  let loadError='';
+  function problem(message){
+    byId('problem').textContent=message;
+    byId('problem').hidden=!message;
+  }
   async function loadLive() {
+    const serial=++liveSerial;
     try {
-      const d = await (await fetch('/api/live')).json();
-      document.getElementById('clock').textContent = d.now;
-      document.getElementById('lv-label').textContent = d.label || '—';
-      const bits = [];
-      if (d.app && d.app !== d.label) bits.push(d.app);
-      if (d.title && d.title !== d.label) bits.push(d.title);
-      document.getElementById('lv-title').textContent = bits.join(' · ');
-      base = d.sinceSec;
-      baseAt = Date.now();
-      if (!d.active) { base = 0; document.getElementById('lv-timer').textContent = '00:00:00'; }
-      paused = d.paused;
-      setState(true, d.paused);
-      document.getElementById('btn-pause').textContent = d.paused ? '恢复采集' : '暂停采集';
-    } catch (e) {
-      setState(false, false);
+      const d=await request('/api/live');
+      if(serial!==liveSerial)return;
+      live=d; paused=d.paused;
+      byId('root').textContent=d.root;
+      byId('clock').textContent=d.now;
+      byId('lv-label').textContent=d.active ? d.label : '—';
+      byId('lv-title').textContent=d.active ? [d.app!==d.label&&d.app,d.title!==d.label&&d.title].filter(Boolean).join(' · ') : '';
+      base=d.active?d.sinceSec:0;
+      baseAt=Date.now();
+      byId('lv-timer').textContent=clockStr(base);
+      const until=d.until ? new Date(d.until).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}) : '';
+      byId('state-text').textContent=!d.recording?'仅看板':paused?(until?'暂停至 '+until:'已暂停'):'采集中';
+      byId('dot').classList.toggle('pulsing',d.recording&&!paused);
+      byId('dot').style.background=!d.recording?'var(--dim)':paused?'var(--warn)':'var(--ok)';
+      byId('btn-pause').hidden=!d.recording||!!d.error;
+      byId('duration').hidden=paused||byId('btn-pause').hidden;
+      byId('btn-pause').textContent=paused?'恢复采集':'暂停采集';
+      problem(d.error||loadError);
+      updateEmpty();
+    } catch {
+      if(serial!==liveSerial)return;
+      live=null; base=0;
+      byId('state-text').textContent='未连接';
+      byId('dot').classList.remove('pulsing');
+      byId('dot').style.background='var(--dim)';
+      for(const id of ['lv-label','lv-title','lv-timer'])byId(id).textContent='';
+      byId('duration').hidden=byId('btn-pause').hidden=true;
+      problem('本地服务不可达。请确认 UsageWatch 正在运行，页面将自动重连。');
+      updateEmpty();
     }
   }
 
@@ -433,7 +480,11 @@ body.static .subline{margin-top:10px}
 
   async function loadDates() {
     try {
+      const previous=TODAY;
       TODAY = todayStr();
+      if(previous!==TODAY && curDate===previous){
+        curDate=TODAY; weekStart=mondayOf(TODAY); setMode(mode);
+      }
       const list = await (await fetch('/api/dates')).json();
       AVAIL = new Set(list);
       if (!weekStart) weekStart = mondayOf(curDate || TODAY);
@@ -443,36 +494,31 @@ body.static .subline{margin-top:10px}
     } catch (e) { }
   }
 
-  async function loadBaseline() {
-    try {
-      baseline = await (await fetch('/api/baseline')).json();
-      if (mode === 'day' && window.renderDashboard && window.__lastDay) {
-        window.renderDashboard(window.__lastDay, baseline);
-      }
-    } catch (e) { baseline = null; }
-  }
-
   async function loadDay(d) {
+    const serial=++viewSerial;
+    const query='?d='+encodeURIComponent(d||todayStr());
     try {
-      const r = await fetch('/api/day' + (d ? '?d=' + d : ''));
-      const data = await r.json();
-      window.__lastDay = data;
-      if (window.renderDashboard) window.renderDashboard(data, baseline);
-      curDate = data.date;
-    } catch (e) { }
+      const [data,ref]=await Promise.all([request('/api/day'+query),request('/api/baseline'+query)]);
+      if(serial!==viewSerial)return;
+      baseline=ref;
+      curDate=data.date;
+      updateEmpty();
+      window.renderDashboard(data,baseline);
+      loadError='';
+    } catch { if(serial===viewSerial)problem(loadError='日报加载失败，将自动重试。'); }
   }
 
   async function loadWeek(d) {
+    const serial=++viewSerial;
     try {
-      const r = await fetch('/api/week' + (d ? '?d=' + d : ''));
-      const w = await r.json();
-      if (window.renderWeek) window.renderWeek(w, baseline);
-    } catch (e) { }
+      const w=await request('/api/week?d='+encodeURIComponent(d||todayStr()));
+      if(serial===viewSerial){window.renderWeek(w,baseline);loadError='';}
+    } catch { if(serial===viewSerial)problem(loadError='周报加载失败，将自动重试。'); }
   }
 
-  // 日 / 周 切换。周视图不重新拉 baseline，用它已经加载好的那份
   function setMode(v) {
     mode = v === 'week' ? 'week' : 'day';
+    byId('day-empty').style.display = mode === 'day' ? '' : 'none';
     document.getElementById('dash').style.display = mode === 'day' ? '' : 'none';
     document.getElementById('weekdash').style.display = mode === 'week' ? '' : 'none';
     document.querySelectorAll('#viewtabs b').forEach(x => x.classList.toggle('on', x.dataset.v === mode));
@@ -513,8 +559,12 @@ body.static .subline{margin-top:10px}
   });
 
   document.getElementById('btn-pause').onclick = async () => {
-    await fetch(paused ? '/api/resume' : '/api/pause', { method: 'POST', body: '' });
-    setTimeout(loadLive, 250);
+    try {
+      const url=paused?'/api/resume':'/api/pause?minutes='+byId('duration').value;
+      await request(url,{method:'POST'});
+      await loadLive();
+      if(mode==='day')loadDay(curDate);
+    } catch(err){problem(err.message)}
   };
 
   const picker = document.getElementById('datepick');
@@ -526,7 +576,7 @@ body.static .subline{margin-top:10px}
   // ?view=week 走周视图；?view=site|group|app 只切「去处分布」的视角
   if (deepView && deepView !== 'week' && window.setDestView) window.setDestView(deepView);
 
-  loadLive(); loadDates(); loadBaseline();
+  loadLive(); loadDates();
   if (mode === 'week') { setMode('week'); } else { loadDay(deepDate || null); }
   setInterval(loadLive, 2000);
   setInterval(() => {
@@ -535,7 +585,7 @@ body.static .subline{margin-top:10px}
     else loadDay(curDate === todayStr() ? null : curDate);
   }, 15000);
   setInterval(() => { if (!document.hidden) loadDates(); }, 60000);
-  setInterval(() => { if (!document.hidden) loadBaseline(); }, 300000);
+
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
     loadDates(); loadLive();

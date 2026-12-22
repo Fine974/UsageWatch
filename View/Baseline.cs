@@ -19,6 +19,7 @@ internal sealed class WeekdayBase
 
 internal sealed class BaselineInfo
 {
+    public string? cutoff { get; set; }
     public int window { get; set; }
     public int days { get; set; }
     public double medTotal { get; set; }
@@ -39,44 +40,39 @@ internal sealed class BaselineInfo
 }
 
 /// <summary>
-/// 历史基线：拿最近若干个有记录的工作日算中位数，给「今天算多还是算少」一个参照。
+/// 历史基线：拿最近若干个有效记录日算中位数，给「今天算多还是算少」一个参照。
 /// 少于 1.5 小时的日子不进统计（装环境、只开一会儿机的半天会把中位数拉偏），
 /// 但它们在 recent 里照常出现，趋势图才完整。
 /// </summary>
 internal static class Baseline
 {
-    private const int MinSec = 5400;
+    internal static bool IsValidDay(DateTime day, double seconds)
+        => day.Date < DateTime.Today && seconds >= 90 * 60;
 
     private static BaselineInfo? _cache;
-    private static DateTime _cacheAt;
-    private static DateTime _cacheDay;
+    private static (DateTime Day, int Window, int Minute, int Revision) _key;
     private static readonly object Gate = new();
 
-    internal static BaselineInfo Get(int window, DateTime today)
+    internal static BaselineInfo Get(int window, DateTime day, DateTime? clock = null)
     {
+        var now = clock ?? DateTime.Now;
+        day = day.Date;
+        var minute = day == now.Date ? (int)now.TimeOfDay.TotalMinutes : -1;
+        var key = (day, window, minute, Rules.Revision);
         lock (Gate)
         {
-            if (_cache is not null && _cacheDay == today.Date &&
-                (DateTime.Now - _cacheAt).TotalSeconds < 60)
-                return _cache;
+            if (_cache is not null && _key == key) return _cache;
+            _cache = Compute(window, day, minute);
+            _key = key;
+            return _cache;
         }
-
-        var info = Compute(window, today);
-
-        lock (Gate)
-        {
-            _cache = info;
-            _cacheAt = DateTime.Now;
-            _cacheDay = today.Date;
-        }
-        return info;
     }
 
     private static readonly string[] WeekNames = { "周一", "周二", "周三", "周四", "周五", "周六", "周日" };
 
-    private static BaselineInfo Compute(int window, DateTime today)
+    private static BaselineInfo Compute(int window, DateTime today, int minute)
     {
-        var info = new BaselineInfo { window = window };
+        var info = new BaselineInfo { window = window, cutoff = minute < 0 ? null : today.AddMinutes(minute).ToString("HH:mm") };
 
         var dates = new List<DateTime>();
         foreach (var s in Store.AvailableDates())
@@ -111,18 +107,7 @@ internal static class Baseline
                 sec = Math.Round(total, 0),
             });
 
-            if (total < MinSec) continue;
-
-            totals.Add(total);
-            switchCounts.Add(work.Count);
-
-            var first = work.Min(x => x.Start);
-            var last = work.Max(x => x.End);
-            var span = Math.Max(1, (last - first).TotalSeconds);
-            covers.Add(Math.Min(100, total / span * 100));
-
-            foreach (var g in work.GroupBy(x => x.Group))
-                Append(groupPct, g.Key, g.Sum(x => x.Sec) / total * 100);
+            if (!IsValidDay(d, total)) continue;
 
             var (hAll, hCode) = HourSplit(work);
             for (var i = 0; i < 24; i++)
@@ -131,6 +116,22 @@ internal static class Baseline
                 hourCode[i].Add(hCode[i]);
             }
             dowSec[((int)d.DayOfWeek + 6) % 7].Add(total);
+
+            if (minute >= 0)
+            {
+                // 全天判断是否有效，再截取同期。当天尚未开始活动的样本按零计算。
+                var stop = d.AddMinutes(minute);
+                work = work.Where(x => x.Start < stop)
+                    .Select(x => x.End > stop ? x with { End = stop } : x).ToList();
+                total = work.Sum(x => x.Sec);
+            }
+            totals.Add(total);
+            switchCounts.Add(Math.Max(0, work.Count - 1));
+            if (total == 0) continue;
+            var span = Math.Max(1, (work[^1].End - work[0].Start).TotalSeconds);
+            covers.Add(Math.Min(100, total / span * 100));
+            foreach (var g in work.GroupBy(x => x.Group))
+                Append(groupPct, g.Key, g.Sum(x => x.Sec) / total * 100);
         }
 
         info.days = totals.Count;
@@ -138,11 +139,11 @@ internal static class Baseline
         info.avgTotal = Math.Round(totals.Count > 0 ? totals.Average() : 0, 0);
         info.p25 = Math.Round(Percentile(totals, 0.25), 0);
         info.p75 = Math.Round(Percentile(totals, 0.75), 0);
-        info.medCoverage = Math.Round(Median(covers), 1);
+        info.medCoverage = covers.Count >= 3 ? Math.Round(Median(covers), 1) : 0;
         info.medSwitches = Math.Round(Median(switchCounts), 0);
 
         foreach (var kv in groupPct)
-            info.groupPct[kv.Key] = Math.Round(Median(kv.Value), 1);
+            if (covers.Count >= 3) info.groupPct[kv.Key] = Math.Round(Median(kv.Value.Concat(Enumerable.Repeat(0d, covers.Count - kv.Value.Count)).ToList()), 1);
 
         info.hourMed = hourAll.Select(x => Math.Round(Median(x), 0)).ToList();
         info.hourCodeMed = hourCode.Select(x => Math.Round(Median(x), 0)).ToList();

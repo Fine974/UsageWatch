@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>采集与隐私 · UsageWatch</title>
+<script>try{if(localStorage.getItem('uw-theme')==='dark')document.documentElement.dataset.theme='dark'}catch{}</script>
+<style>
+:root{--bg:#f6f7f9;--card:white;--ink:#161b24;--muted:#586477;--line:#dfe4ed;--accent:#205fbd;--error:#b83227}
+[data-theme=dark]{color-scheme:dark;--bg:#0a0d13;--card:#12161f;--ink:#e8ecf3;--muted:#abb6cb;--line:#303949;--accent:#82b8ff;--error:#ff9685}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.65 "Segoe UI","Microsoft YaHei",sans-serif}
+main{max-width:790px;margin:auto;padding:32px 18px}
+header,footer,.row,.fields,.choice{display:flex;align-items:center;gap:12px}
+header,footer,.choice{justify-content:space-between}
+header{color:var(--muted);font-size:13px}
+h1{margin:22px 0 0;font-size:27px}h2{font-size:17px;margin:0}
+p{margin:4px 0;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+a{color:var(--accent);text-decoration:none}section,footer{background:var(--card);border:1px solid var(--line);border-radius:14px;margin:16px 0;padding:20px 24px}
+.fields{margin:18px 0;flex-wrap:wrap}.fields label{flex:1;min-width:140px}.choice{padding:14px 0 0;border-top:1px solid var(--line)}
+input,button,select{font:inherit;color:inherit;border-radius:8px;border:1px solid var(--line);background:var(--card);padding:7px 11px}
+input[type=number]{display:block;margin-top:6px;width:100%}
+input[type=checkbox]{width:20px;height:20px;accent-color:#2367c8;flex:none}
+button{cursor:pointer;color:var(--accent)}button:hover{border-color:var(--accent)}button:disabled{opacity:.5}
+.row{margin:10px 0;flex-wrap:wrap}.row input{flex:1;min-width:130px}.row button{color:var(--error)}
+#add{margin-top:10px}#save{background:#205fbd;color:white;border:none;white-space:nowrap;padding:9px 20px}
+footer{position:sticky;bottom:10px;padding:14px 20px;box-shadow:0 5px 24px #101e3310}
+#msg{font-size:13px;color:var(--accent)}#msg.bad,#error{color:var(--error)}
+fieldset{border:0;margin:0;padding:0;min-width:0}
+@media(max-width:560px){footer{position:static}section{padding:16px}.row{gap:6px}.row input{flex-basis:100%}}
+</style>
+</head>
+<body>
+<main>
+<header><a href="/">← 返回看板</a><span>UsageWatch · 本机设置</span></header>
+<h1>采集与隐私</h1>
+<p>更改仅影响保存后的采集。已有记录和导出的报告会保留。</p>
+<p id="error" role="alert"></p>
+<form id="form"><fieldset disabled id="fields">
+<section><h2>采集方式</h2>
+<p>达到空闲阈值后，当前记录回退到最后一次键盘或鼠标操作。</p>
+<div class="fields">
+<label>采样间隔（秒）<input required type="number" min="1" max="300" id="interval"></label>
+<label>空闲阈值（秒）<input required type="number" min="30" max="86400" id="idle"></label>
+</div>
+<label class="choice">登录 Windows 时静默启动<input type="checkbox" id="autoStart"></label>
+<p id="overrides"></p>
+</section>
+<section><h2>窗口标题</h2>
+<p>标题可能包含客户、聊天对象或文件名。关闭后仍记录应用和时长，无法按页面或项目区分。</p>
+<label class="choice" style="margin-top:16px">允许记录窗口标题<input type="checkbox" id="recordTitle"></label>
+</section>
+<section><h2>应用例外</h2>
+<p>使用任务管理器「详细信息」里的进程名，例如 msedge.exe。按全局设置的应用会遵循上面的标题开关。</p>
+<div id="rows"></div><button type="button" id="add">＋ 添加应用</button>
+</section>
+<section><h2>本地数据</h2><p id="path"></p><p>设置存在 settings.json，归类规则可在 <a href="/rules">规则页</a> 单独调整。</p></section>
+<footer><span id="msg" role="status"></span><button id="save">保存并生效</button></footer>
+</fieldset></form>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+function addRow(name='',mode='duration'){
+  const row=document.createElement('div');
+  row.className='row';
+  row.innerHTML='<input required aria-label="进程名" placeholder="例如 msedge.exe"><select aria-label="记录方式"><option value="normal">按全局设置</option><option value="duration">只记应用和时长</option><option value="exclude">完全排除</option></select><button type="button">移除</button>';
+  row.querySelector('input').value=name;
+  row.querySelector('select').value=mode;
+  row.querySelector('button').onclick=()=>{row.remove();dirty()};
+  $('rows').append(row);
+  if(!name) {row.querySelector('input').focus();row.scrollIntoView({block:'center'})}
+}
+function message(text,bad=false){$('msg').textContent=text;$('msg').classList.toggle('bad',bad)}
+function dirty(){message('有未保存的更改')}
+$('form').oninput=dirty;
+$('add').onclick=()=>{addRow();dirty()};
+async function load(){
+  const r=await fetch('/api/settings');
+  if(!r.ok) throw Error('无法加载设置');
+  const {settings:s,overrides:o,error,root}=await r.json();
+  $('error').textContent=error||'';
+  $('path').textContent=root;
+  for(const k of ['interval','idle']) $(k).value=s[k];
+  for(const k of ['recordTitle','autoStart']) $(k).checked=s[k];
+  for(const [k,v] of Object.entries(s.apps)) addRow(k,v);
+  const flags=o?[o.interval&&'采样 '+o.interval+' 秒',o.idle&&'空闲 '+o.idle+' 秒',o.noTitle&&'不记录标题'].filter(Boolean):[];
+  $('overrides').textContent=!o?'仅看板模式，下次启动采集时使用这些设置。':flags.length?'本次运行受命令行参数控制，'+flags.join('、')+'。':'';
+  $('fields').disabled=false;
+}
+$('form').onsubmit=async e=>{
+  e.preventDefault();
+  const apps=Object.create(null),seen=new Set();
+  for(const row of document.querySelectorAll('.row')){
+    const name=row.querySelector('input').value.trim().replace(/\.exe$/i,'');
+    if(!name||seen.has(name.toLowerCase()))return message('请检查空白或重复的进程名。',true);
+    seen.add(name.toLowerCase());apps[name]=row.querySelector('select').value;
+  }
+  const body={interval:+$('interval').value,idle:+$('idle').value,recordTitle:$('recordTitle').checked,autoStart:$('autoStart').checked,apps};
+  $('fields').disabled=true;
+  try{
+    const r=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const data=await r.json();
+    if(!r.ok||!data.ok)throw Error(data.error||'保存失败');
+    $('error').textContent='';message('设置已保存');
+  }catch(err){message(err.message,true)}
+  finally{$('fields').disabled=false}
+};
+load().catch(()=>{$('error').textContent='无法加载设置，请确认本地服务正在运行并刷新。'});
+</script>
+</body></html>

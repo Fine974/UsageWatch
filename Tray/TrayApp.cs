@@ -14,7 +14,6 @@ internal sealed class TrayApp : IDisposable
 
     private readonly Recorder _rec;
     private readonly CancellationTokenSource _cts;
-    private readonly int _port;
     private readonly NotifyIcon _tray;
     private readonly System.Windows.Forms.Timer _tick;
     private readonly ToolStripMenuItem _pauseItem;
@@ -22,21 +21,25 @@ internal sealed class TrayApp : IDisposable
     private readonly Icon _iconIdle;
     private bool _paused;
 
-    internal TrayApp(Recorder rec, CancellationTokenSource cts, int port)
+    internal TrayApp(Recorder rec, CancellationTokenSource cts)
     {
         _rec = rec;
         _cts = cts;
-        _port = port;
 
         _iconActive = MakeIcon(Color.FromArgb(0x4F, 0x9C, 0xF9));
         _iconIdle = MakeIcon(Color.FromArgb(0x7A, 0x83, 0x96));
 
         var menu = new ContextMenuStrip();
         menu.Items.Add("打开监控页", null, (_, _) => OpenPage());
+        menu.Items.Add("采集与隐私设置", null, (_, _) => OpenPage("/settings"));
         menu.Items.Add("保存今日报告", null, (_, _) => SaveReport());
         menu.Items.Add(new ToolStripSeparator());
         _pauseItem = new ToolStripMenuItem("暂停采集", null, (_, _) => TogglePause());
         menu.Items.Add(_pauseItem);
+        var timed = new ToolStripMenuItem("定时暂停");
+        foreach (var minutes in new[] { 15, 30, 60 })
+            timed.DropDownItems.Add($"{minutes} 分钟", null, (_, _) => TogglePause(minutes));
+        menu.Items.Add(timed);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出", null, (_, _) => Shutdown());
 
@@ -60,7 +63,7 @@ internal sealed class TrayApp : IDisposable
     {
         try
         {
-            _tray.ShowBalloonTip(4000, "usagewatch 已在后台记录",
+            _tray.ShowBalloonTip(4000, _rec.Paused ? "UsageWatch 已暂停" : "UsageWatch 已在后台记录",
                 $"打开 {WebHost.Url} 查看实时监控", ToolTipIcon.None);
         }
         catch
@@ -82,7 +85,8 @@ internal sealed class TrayApp : IDisposable
         }
 
         string text;
-        if (paused) text = "usagewatch · 已暂停";
+        if (Settings.Local.Error != null) text = "UsageWatch · 设置异常，已暂停";
+        else if (paused) text = _rec.Until is { } until ? $"UsageWatch · 暂停至 {until.LocalDateTime:MM-dd HH:mm}" : "UsageWatch · 已暂停";
         else if (cur is null) text = "usagewatch · 空闲";
         else
         {
@@ -93,18 +97,26 @@ internal sealed class TrayApp : IDisposable
         _tray.Text = text.Length > 62 ? text[..62] : text;
     }
 
-    private void TogglePause()
-    {
-        if (_rec.Paused) _rec.Resume();
-        else _rec.Pause();
-        RefreshTray();
-    }
-
-    private void OpenPage()
+    private void TogglePause(int minutes = 0)
     {
         try
         {
-            Process.Start(new ProcessStartInfo(WebHost.Url) { UseShellExecute = true });
+            if (Settings.Local.Error != null) { OpenPage("/settings"); return; }
+            if (_rec.Paused && minutes == 0) _rec.Resume();
+            else _rec.Pause(minutes);
+            RefreshTray();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "无法更新采集状态");
+        }
+    }
+
+    private void OpenPage(string path = "")
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(WebHost.Url + path) { UseShellExecute = true });
         }
         catch
         {
@@ -116,7 +128,7 @@ internal sealed class TrayApp : IDisposable
         try
         {
             var day = DateTime.Today;
-            var payload = Payload.Build(day, Store.Load(day));
+            var payload = Payload.Build(day, _rec.LoadDay(day, DateTime.Now));
             var html = Dashboard.BuildHtml(day, payload);
             var path = Path.Combine(Store.Root, $"report-{day:yyyy-MM-dd}.html");
             File.WriteAllText(path, html, new UTF8Encoding(false));

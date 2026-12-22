@@ -19,7 +19,7 @@ internal static class Store
 {
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(false);
 
-    internal static string Root => Path.Combine(
+    internal static string Root { get; set; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AppUsage");
 
     internal static string FileFor(DateTime d) => Path.Combine(Root, $"{d:yyyy-MM-dd}.jsonl");
@@ -30,7 +30,18 @@ internal static class Store
 
     internal static void AppendSegment(Segment s)
     {
-        var sec = Math.Round(s.Seconds, 1);
+        for (var start = s.Start; start < s.End;)
+        {
+            var end = start.Date == s.End.Date ? s.End : start.Date.AddDays(1);
+            AppendDay(new Segment { Proc = s.Proc, Title = s.Title, Start = start, End = end });
+            start = end;
+        }
+    }
+
+    private static void AppendDay(Segment s)
+    {
+        // 按文件中的整秒边界计算，避免午夜两侧的不足一秒尾数分别丢失。
+        var sec = s.End.Ticks / TimeSpan.TicksPerSecond - s.Start.Ticks / TimeSpan.TicksPerSecond;
         if (sec < 1) return;
 
         EnsureRoot();

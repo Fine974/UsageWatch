@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>usagewatch</AssemblyName>
     <RootNamespace>AppUsage</RootNamespace>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <Product>UsageWatch</Product>
     <Description>Windows 前台应用使用时长记录器，带实时看板与三层归类</Description>
     <Authors>Fine974</Authors>
@@ -20,9 +20,12 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Remove="tests\**\*.cs" />
+    <InternalsVisibleTo Include="RecorderChecks" />
     <EmbeddedResource Include="Web\index.html" />
     <EmbeddedResource Include="Web\render.js" />
     <EmbeddedResource Include="Web\rules.html" />
+    <EmbeddedResource Include="Web\settings.html" />
   </ItemGroup>
 
 </Project>

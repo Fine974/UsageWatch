@@ -6,6 +6,7 @@ internal sealed class WeekDayInfo
 {
     public string d { get; set; } = "";
     public string weekday { get; set; } = "";
+    public bool valid { get; set; }
     public bool empty { get; set; }
     public double sec { get; set; }
     public double coverage { get; set; }
@@ -65,16 +66,10 @@ internal sealed class WeekInfo
 /// </summary>
 internal static class Weekly
 {
-    /// <summary>
-    /// 低于 3 小时的日子参与合计但不参与日均。日均是平均数，最怕半天数据：
-    /// 一个下午才开工的 2 小时日子就能把整周日均拉低一小时以上。中位数不需要这个门槛。
-    /// </summary>
-    private const int MinDaySec = 10800;
-
     private static readonly string[] WeekNames = { "周一", "周二", "周三", "周四", "周五", "周六", "周日" };
 
     private static WeekInfo? _cache;
-    private static DateTime _cacheKey;
+    private static (DateTime Monday, DateTime Today, int Revision) _cacheKey;
     private static DateTime _cacheAt;
     private static readonly object Gate = new();
 
@@ -83,9 +78,10 @@ internal static class Weekly
     internal static WeekInfo Get(DateTime any, Func<DateTime, List<Segment>> loader)
     {
         var monday = MondayOf(any);
+        var key = (monday, DateTime.Today, Rules.Revision);
         lock (Gate)
         {
-            if (_cache is not null && _cacheKey == monday &&
+            if (_cache is not null && _cacheKey == key &&
                 (DateTime.Now - _cacheAt).TotalSeconds < 30)
                 return _cache;
         }
@@ -95,7 +91,7 @@ internal static class Weekly
         lock (Gate)
         {
             _cache = info;
-            _cacheKey = monday;
+            _cacheKey = key;
             _cacheAt = DateTime.Now;
         }
         return info;
@@ -135,7 +131,7 @@ internal static class Weekly
             prevTotalSec = Math.Round(prev.Total, 0),
             prevAvgSec = Math.Round(prev.Recorded > 0 ? prev.FullDayTotal / prev.Recorded : 0, 0),
             prevRecorded = prev.Recorded,
-            deltaPct = prev.Recorded > 0 && prev.FullDayTotal > 0
+            deltaPct = cur.Recorded > 0 && prev.Recorded > 0 && prev.FullDayTotal > 0
                 ? Math.Round((cur.FullDayTotal / cur.Recorded - prev.FullDayTotal / prev.Recorded)
                              / (prev.FullDayTotal / prev.Recorded) * 100, 1)
                 : 0,
@@ -207,6 +203,7 @@ internal static class Weekly
                 d = day.ToString("yyyy-MM-dd"),
                 weekday = WeekNames[i],
                 empty = p.empty,
+                valid = Baseline.IsValidDay(day, p.totalSec),
                 sec = p.totalSec,
                 coverage = p.coverage,
                 focusSec = p.empty ? 0 : p.focus.d,
@@ -226,7 +223,7 @@ internal static class Weekly
             if (p.empty || p.totalSec <= 0) continue;
 
             agg.Total += p.totalSec;
-            if (p.totalSec >= MinDaySec)
+            if (d.valid)
             {
                 agg.Recorded++;
                 agg.FullDayTotal += p.totalSec;
@@ -253,13 +250,13 @@ internal static class Weekly
     {
         var notes = new List<string>();
 
-        var full = w.days.Where(x => !x.empty && x.sec >= MinDaySec).ToList();
+        var full = w.days.Where(x => x.valid).ToList();
         if (full.Count > 0)
         {
             var hi = full.MaxBy(x => x.sec)!;
             var lo = full.MinBy(x => x.sec)!;
             notes.Add(hi.d == lo.d
-                ? $"只有 {hi.weekday} 是完整工作日：{hi.weekday} {Dur(hi.sec)}。"
+                ? $"只有 {hi.weekday} 是有效记录日：{hi.weekday} {Dur(hi.sec)}。"
                 : $"最长的一天是 {hi.weekday} {Dur(hi.sec)}，最短的是 {lo.weekday} {Dur(lo.sec)}，相差 {Dur(hi.sec - lo.sec)}。");
         }
 
@@ -271,8 +268,7 @@ internal static class Weekly
         }
 
         if (w.deepCount > 0)
-            notes.Add($"本周共 {w.deepCount} 段 25 分钟以上的深度块，合计 {Dur(w.deepSec)}"
-                    + $"（{(w.recorded > 0 ? Dur(w.deepSec / w.recorded) : "-")}/工作日）。");
+            notes.Add($"本周共 {w.deepCount} 段至少 25 分钟的连续工作，合计 {Dur(w.deepSec)}。");
 
         if (w.prevRecorded > 0 && Math.Abs(w.deltaPct) >= 5)
             notes.Add($"日均 {Dur(w.avgSec)}，比上周的 {Dur(w.prevAvgSec)} {(w.deltaPct > 0 ? "多" : "少")} {Math.Abs(w.deltaPct):F0}%。");

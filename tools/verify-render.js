@@ -32,7 +32,7 @@ function mk(id) {
 
 // 与 Web/index.html 里的 id 保持一致；render.js 取不到的节点会走空值分支，
 // 这里列全是为了让断言有意义。
-const ids = ['dash', 'hd-date', 'hd-week', 'k-total', 'k-delta', 'k-cover', 'k-switch', 'k-focus',
+const ids = ['dash', 'day-empty', 'group-ref', 'hd-date', 'hd-week', 'k-total', 'k-delta', 'k-cover', 'k-switch', 'k-focus',
   'k-deep', 'k-stay', 'k-span',
   'trend', 'groups', 'timeline', 'tl-note', 'dest', 'notes', 'notes-foot', 'hourly', 'gantt', 'tip',
   'unknown-card', 'unknown', 'unknown-sum',
@@ -55,6 +55,7 @@ global.localStorage = { getItem() { return null; }, setItem() { } };
 eval(fs.readFileSync(path.join(__dirname, '..', 'Web', 'render.js'), 'utf8'));
 
 function port() {
+  if (process.env.UW_TEST_PORT) return process.env.UW_TEST_PORT;
   const p = path.join(process.env.APPDATA || os.homedir(), 'AppUsage', 'port.txt');
   return fs.existsSync(p) ? fs.readFileSync(p, 'utf8').trim() : '5279';
 }
@@ -71,7 +72,7 @@ const count = (s, re) => (String(s || '').match(re) || []).length;
   const day = dates[0];
 
   const D = JSON.parse(await get(base + '/api/day?d=' + day));
-  const B = JSON.parse(await get(base + '/api/baseline'));
+  const B = JSON.parse(await get(base + '/api/baseline?d=' + day));
   const W = JSON.parse(await get(base + '/api/week?d=' + day));
   console.log('测试日期:', day, '| 数据日期数:', dates.length);
 
@@ -81,9 +82,17 @@ const count = (s, re) => (String(s || '').match(re) || []).length;
 
     window.renderDashboard(D, B);
     window.renderWeek(W, B);
+    if (!els['k-total'].textContent || count(els['wk-bars'].innerHTML, /class="wkcol/g) !== 7)
+      throw Error('日报或周报未渲染');
+    if (!W.recorded && els['wk-avg'].textContent !== '样本不足') throw Error('缺少周报样本提示');
+    window.renderDashboard(D, { ...B, days: 2 });
+    if (!els['k-delta'].textContent.includes('2/3')) throw Error('缺少样本积累提示');
+    window.renderDashboard(D, { ...B, cutoff: '10:00', days: 3, medTotal: 0 });
+    if (!els['k-delta'].textContent.includes('截至 10:00')) throw Error('同期零值未显示');
+    window.renderDashboard(D, B);
     console.log('\n=== ' + theme + ' ===');
     console.log('日 · 主数字:', els['k-total'].textContent, '| 日期:', els['hd-date'].textContent, els['hd-week'].textContent);
-    console.log('日 · 覆盖/切换/专注/深度/停留/跨度:',
+    console.log('日 · 覆盖/切换/连续工作/长段/停留/跨度:',
       els['k-cover'].textContent, els['k-switch'].textContent, els['k-focus'].textContent,
       els['k-deep'].textContent, els['k-stay'].textContent, els['k-span'].textContent);
     console.log('日 · 分类行数:', count(els['groups'].innerHTML, /class="grow"/g),
@@ -98,7 +107,7 @@ const count = (s, re) => (String(s || '').match(re) || []).length;
     console.log('日 · 未归类卡:', els['unknown-card'].style.display === 'none' ? '隐藏' : '显示',
       '| 摘要:', els['unknown-sum'].textContent, '| 页面:', els['unknown'].textContent);
     console.log('周 · 标题:', els['wk-label'].textContent, els['wk-range'].textContent);
-    console.log('周 · 合计/日均/工作日/深度/停留:', els['wk-total'].textContent, els['wk-avg'].textContent,
+    console.log('周 · 合计/日均/有效记录日/长段/停留:', els['wk-total'].textContent, els['wk-avg'].textContent,
       els['wk-daycount'].textContent, els['wk-deep'].textContent, els['wk-stay'].textContent);
     console.log('周 · 对比:', strip(els['wk-delta'].innerHTML).slice(0, 90));
     console.log('周 · 柱数:', count(els['wk-bars'].innerHTML, /class="wkcol/g),
@@ -119,14 +128,16 @@ const count = (s, re) => (String(s || '').match(re) || []).length;
   window.renderDashboard(D);
   window.renderWeek(W);
   console.log('\n=== 无基线降级 ===');
-  console.log('对比:', JSON.stringify(els['k-delta'].innerHTML), '| 趋势:', JSON.stringify(els['trend'].innerHTML).slice(0, 40));
+  console.log('对比:', JSON.stringify(els['k-delta'].textContent), '| 趋势:', JSON.stringify(els['trend'].innerHTML).slice(0, 40));
   console.log('日 · 值得注意:', strip(els['notes'].innerHTML).slice(0, 160));
   console.log('周 · 对比:', strip(els['wk-delta'].innerHTML).slice(0, 60));
 
   // 空日
   window.renderDashboard({ empty: true });
   console.log('\n=== 空日 ===');
-  console.log('dash:', els['dash'].innerHTML.slice(0, 60));
+  if (!els.dash.hidden || els['day-empty'].hidden) throw Error('空日应保留面板');
+  window.renderDashboard(D,B);
+  if (els.dash.hidden || !els['day-empty'].hidden) throw Error('从空日恢复失败');
 
   // 空周（没有记录的一周）
   window.renderWeek({ label: '—', start: '', end: '', days: [], totalSec: 0, avgSec: 0, recorded: 0, groups: [], sites: [], notes: [] });
