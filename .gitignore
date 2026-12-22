@@ -2,6 +2,10 @@
 bin/
 obj/
 dist/
+/out/
+/artifacts/
+/usagewatch-*.zip
+__pycache__/
 *.user
 *.suo
 .vs/
@@ -9,11 +13,17 @@ dist/
 # 本地生成的数据与报告（含真实使用记录，绝不入库）
 *.jsonl
 report-*.html
-report-review.html
+/.local/
+/demo-preview/
 tmp-*.json
 
 # 本机规则（含公司内部系统名，通过 rules.example.json 自行配置）
 rules.json
+rules.json.bak
+/settings.json
+/state.json
+/pause.json
+/port.txt
 
 # 编辑器与系统
 .vscode/

@@ -68,7 +68,7 @@ const count = (s, re) => (String(s || '').match(re) || []).length;
 
   // 取最近一个有数据的日期。/api/dates 是倒序返回，所以取第一个而不是最后一个
   const dates = JSON.parse(await get(base + '/api/dates'));
-  if (!dates.length) throw new Error('没有可用数据，先用 make_demo.py 造一天或等采集');
+  if (!dates.length) throw new Error('没有可用数据。请等待采集，或从仓库根目录运行 dotnet run --project tests/RecorderChecks.csproj -- --render 做隔离检查。');
   const day = dates[0];
 
   const D = JSON.parse(await get(base + '/api/day?d=' + day));

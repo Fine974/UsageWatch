@@ -52,7 +52,7 @@ dotnet run -c Release
 
 启动后双击托盘图标，或访问 `http://127.0.0.1:5279`（端口被占用时会自动换一个，实际端口写在 `%APPDATA%\AppUsage\port.txt`）。
 
-**演示数据会覆盖同名文件。** `make_demo.py` 默认写入真实数据目录，省略日期会写入今天。要检查示例格式，请指定一个新的独立目录，例如 `python make_demo.py 2026-11-11 --out .\demo-preview`。看板不会自动加载这个目录。要验证看板渲染，可使用文末的隔离回归检查。
+**演示数据会覆盖同名文件。** `tools/make_demo.py` 默认写入真实数据目录，省略日期会写入今天。要检查示例格式，请指定一个新的独立目录，例如 `python tools/make_demo.py 2026-11-11 --out .\.local\demo-preview`。看板不会自动加载这个目录。要验证看板渲染，可使用文末的隔离回归检查。
 
 ## 命令
 
@@ -189,8 +189,22 @@ Web/settings.html   采集与隐私设置页
 Web/rules.html      规则配置页（内嵌资源）
 Web/render.js       渲染逻辑（内嵌资源，前后端复用）
 Tray/TrayApp.cs     托盘菜单
+docs/               使用指南、版本方案和验收记录
+tests/              隔离数据回归检查
+tools/make_demo.py  演示数据生成工具
 tools/verify-render.js  渲染冒烟测试（node，DOM 桩）
 ```
+
+### 本地文件与发布产物
+
+| 路径 | 用途 |
+|---|---|
+| `dist/v<版本号>/` | 各版本独立的可运行程序，升级时保留旧版以便回退 |
+| `dist/UsageWatch-v<版本号>-windows.zip` | 本地分发包，解压后运行 |
+| `.local/reports/` | 手工保存的本地评审报告，可能含私人数据 |
+| `bin/`、`obj/`、`tests/bin/`、`tests/obj/` | 构建和测试自动生成的文件，可重新生成 |
+
+以上路径均不提交到 Git。应用运行数据和默认导出的日报仍保存在 `%APPDATA%\AppUsage\`。
 
 ## 已知限制
 

@@ -1,9 +1,7 @@
 """生成一份示例数据，用来在没有真实数据时预览看板效果。
 
 用法：
-    python make_demo.py                # 写入今天
-    python make_demo.py 2026-11-11     # 写入指定日期
-    python make_demo.py --out ./demo   # 写到指定目录（默认 %APPDATA%\\AppUsage）
+    python tools/make_demo.py 2026-11-11 --out ./.local/demo-preview
 
 生成的文件名形如 2026-11-11.jsonl，程序启动后在看板上就能选到这一天。
 注意：默认写入真实数据目录，直接覆盖同一日期的文件。请优先使用 --out 指定新目录。
